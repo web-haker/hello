@@ -1,0 +1,77 @@
+"""
+এই স্ক্রিপ্টটা Windows Event Log থেকে Kernel-Power (Event ID 41) 
+এবং অন্যান্য গুরুত্বপূর্ণ system error খুঁজে বের করে।
+Event ID 41 মানে হলো PC অস্বাভাবিকভাবে বন্ধ/রিস্টার্ট হয়েছে (crash, power loss, বা force shutdown)।
+
+চালানোর আগে ইনস্টল করুন:
+    pip install pywin32
+"""
+
+import win32evtlog
+import win32evtlogutil
+import datetime
+
+def check_kernel_power_events(days_back=30):
+    server = 'localhost'
+    log_type = 'System'
+
+    hand = win32evtlog.OpenEventLog(server, log_type)
+    flags = win32evtlog.EVENTLOG_BACKWARDS_READ | win32evtlog.EVENTLOG_SEQUENTIAL_READ
+
+    cutoff_date = datetime.datetime.now() - datetime.timedelta(days=days_back)
+
+    found_events = []
+
+    while True:
+        events = win32evtlog.ReadEventLog(hand, flags, 0)
+        if not events:
+            break
+
+        for event in events:
+            event_time = event.TimeGenerated
+
+            if event_time < cutoff_date:
+                win32evtlog.CloseEventLog(hand)
+                print_results(found_events)
+                return
+
+            # Event ID 41 = Kernel-Power (unexpected shutdown)
+            # Event ID 6008 = Unexpected shutdown (older systems)
+            # Event ID 1074 = User initiated restart/shutdown
+            event_id = event.EventID & 0xFFFF  # mask to get actual ID
+
+            if event_id in (41, 6008, 1074) and event.SourceName in ('Microsoft-Windows-Kernel-Power', 'EventLog', 'User32'):
+                found_events.append({
+                    'time': event_time,
+                    'id': event_id,
+                    'source': event.SourceName,
+                })
+
+    win32evtlog.CloseEventLog(hand)
+    print_results(found_events)
+
+
+def print_results(events):
+    if not events:
+        print("গত ৩০ দিনে কোনো Kernel-Power (crash/unexpected shutdown) event পাওয়া যায়নি।")
+        return
+
+    print(f"মোট {len(events)}টি সন্দেহজনক shutdown/restart event পাওয়া গেছে:\n")
+    print(f"{'তারিখ ও সময়':<25}{'Event ID':<12}{'Source'}")
+    print("-" * 60)
+
+    for e in sorted(events, key=lambda x: x['time'], reverse=True):
+        label = ""
+        if e['id'] == 41:
+            label = "(Kernel-Power - অস্বাভাবিক shutdown/crash)"
+        elif e['id'] == 6008:
+            label = "(Unexpected shutdown)"
+        elif e['id'] == 1074:
+            label = "(User/system initiated restart)"
+
+        print(f"{str(e['time']):<25}{e['id']:<12}{e['source']} {label}")
+
+
+if __name__ == "__main__":
+    print("Windows Event Log চেক করা হচ্ছে... (গত ৩০ দিনের ডেটা)\n")
+    check_kernel_power_events(days_back=30)
